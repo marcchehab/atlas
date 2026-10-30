@@ -1224,7 +1224,7 @@ app.post('/admin/material/:id/verstecken', async (req, res) => {
   res.redirect('/admin')
 })
 
-// ---------- Auth: Microsoft OAuth (Entra) + Magic-Link (Brevo) ----------
+// ---------- Auth: Microsoft OAuth (Entra) + Magic-Link (SMTP) ----------
 
 function loginAbschliessen(res: express.Response, userId: number, weiter: string) {
   res.cookie('uid', String(userId), { signed: true, httpOnly: true, sameSite: 'lax', maxAge: 180 * 24 * 3600 * 1000 })

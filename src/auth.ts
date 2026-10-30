@@ -3,7 +3,7 @@ import { sendeMail } from './mail.js'
 
 // Bewusst ohne better-auth: zwei Flows (Microsoft-Code-Flow, Magic-Link) direkt,
 // weil better-auth eigene String-ID-Tabellen erzwingt, die nicht zu unserem
-// Int-ID-Schema passen. Entra-App und Brevo werden von Eduskript mitgenutzt.
+// Int-ID-Schema passen. Entra-App und SMTP-Postfach werden von Eduskript mitgenutzt.
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3000'
 const SECRET = process.env.SESSION_SECRET ?? 'dev'
