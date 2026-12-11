@@ -10,6 +10,7 @@ import { sendeMail } from './mail.js'
 import { pruefeOeffentlich } from './netz.js'
 import { syncEduskriptVerzeichnis } from './verzeichnis.js'
 import { STICHWORTE } from './stichworte.js'
+import { esc } from './views.js'
 
 const TODES_SCHWELLE = 3
 const PDF_MAX_BYTES = 25 * 1024 * 1024
@@ -1075,18 +1076,38 @@ export async function crawlQuelle(quelleId: number, force = false, sammelLauf = 
     const neu = quelle.todesCounter + 1
     await prisma.quelle.update({ where: { id: quelleId }, data: { todesCounter: neu } })
     if (neu === TODES_SCHWELLE) {
-      // Genau beim Erreichen der Schwelle: Melder:in informieren (einmalig)
-      const melder = await prisma.user.findUnique({ where: { id: quelle.melderId } })
-      if (melder) {
-        await sendeMail(
-          melder.email,
-          'Atlas: deine Quelle ist nicht mehr erreichbar',
-          `<p>Hallo ${melder.nickname}</p><p>Deine gemeldete Quelle <a href="${quelle.url}">${quelle.titel ?? quelle.url}</a> war drei Nächte in Folge nicht erreichbar und wird auf Atlas vorerst ausgeblendet.</p><p>Sobald sie wieder erreichbar ist, taucht sie automatisch wieder auf — es ist nichts weiter nötig. Falls sie umgezogen ist, melde einfach die neue Adresse auf <a href="https://atlas.eduskript.org/melden">atlas.eduskript.org</a>.</p>`,
-          'atlas-tote-quelle'
-        ).catch((f) => console.error('Tote-Link-Mail fehlgeschlagen:', f))
-      }
+      // Genau beim Erreichen der Schwelle vormerken (einmalig); verschickt wird gesammelt,
+      // eine Mail pro Melder:in und Lauf — sonst kommen bei einem Umzug wie EducETH mehrere gleiche Mails
+      toteQuellen.push({ melderId: quelle.melderId, url: quelle.url, titel: quelle.titel, disziplin: quelle.disziplin })
+      if (!sammelLauf) await sendeToteMails()
     }
     return `Fehler (${(e as Error).message}) — Todescounter ${neu}${neu >= TODES_SCHWELLE ? ', Quelle ausgeblendet + Mail an Melder:in' : ''}`
+  }
+}
+
+// Quellen, die in diesem Lauf die Todesschwelle erreicht haben, noch ohne Mail
+const toteQuellen: { melderId: number; url: string; titel: string | null; disziplin: string | null }[] = []
+
+async function sendeToteMails() {
+  const offen = toteQuellen.splice(0)
+  if (!offen.length) return
+  const disziplinen = new Map((await prisma.disziplin.findMany()).map((d) => [d.code, d.name]))
+  for (const melderId of new Set(offen.map((q) => q.melderId))) {
+    const melder = await prisma.user.findUnique({ where: { id: melderId } })
+    if (!melder) continue
+    const liste = offen.filter((q) => q.melderId === melderId)
+    const eine = liste.length === 1
+    const punkte = liste.map((q) => {
+      const gebiet = q.disziplin ? disziplinen.get(q.disziplin) : undefined
+      const titel = q.titel && !q.url.includes(q.titel) ? ` (${esc(q.titel)})` : ''
+      return `<li>${gebiet ? `${esc(gebiet)}: ` : ''}<a href="${esc(q.url)}">${esc(q.url)}</a>${titel}</li>`
+    })
+    await sendeMail(
+      melder.email,
+      eine ? 'Atlas: deine Quelle ist nicht mehr erreichbar' : `Atlas: ${liste.length} deiner Quellen sind nicht mehr erreichbar`,
+      `<p>Hallo ${esc(melder.nickname)}</p><p>${eine ? 'Diese gemeldete Quelle war' : 'Diese gemeldeten Quellen waren'} drei Nächte in Folge nicht erreichbar und ${eine ? 'wird' : 'werden'} auf Atlas vorerst ausgeblendet:</p><ul>${punkte.join('')}</ul><p>Sobald eine Quelle wieder erreichbar ist, taucht sie automatisch wieder auf — es ist nichts weiter nötig. Falls sie umgezogen ist, melde einfach die neue Adresse auf <a href="https://atlas.eduskript.org/melden">atlas.eduskript.org</a>.</p>`,
+      'atlas-tote-quelle'
+    ).catch((f) => console.error('Tote-Link-Mail fehlgeschlagen:', f))
   }
 }
 
@@ -1132,6 +1153,7 @@ export async function crawlAlle(force = false, ab = 0, gedeckelt: number[] = [],
   }
   await Promise.all(Array.from({ length: CRAWL_PARALLEL }, worker))
   await flushTagVorschlaege()
+  await sendeToteMails()
   if (guthaben.leer) console.error('ABBRUCH: OpenRouter-Guthaben aufgebraucht (HTTP 402) — aufladen, dann mit --nur-offene weiter')
   console.log(verbrauchText())
 }
